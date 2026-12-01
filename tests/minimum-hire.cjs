@@ -31,3 +31,14 @@ assert.equal(deliveryBillingEnd(start, 28, returned).toISOString(), '2026-11-25T
 assert.equal(deliveryBillingEnd(start, 28, returned, true).toISOString(), returned.toISOString());
 assert.equal(deliveryBillingEnd(start, 1, new Date('2026-10-30T00:00:00Z')).toISOString(), '2026-10-30T00:00:00.000Z', 'shortening a preview does not retain its previous end');
 console.log('Delivery billing regression checks passed.');
+
+const { returnBillingEnd } = frontend;
+let period = returnBillingEnd(start, returned, 28);
+assert.equal(period.end.toISOString(), '2026-11-25T00:00:00.000Z');
+assert.equal(period.minHireApplied, true);
+period = returnBillingEnd(start, returned, 1);
+assert.equal(period.end.toISOString(), returned.toISOString(), 'reset minimum removes old 28-day return charge');
+assert.equal(period.minHireApplied, false);
+assert.equal(returnBillingEnd(start, start, 1).end.getTime(), start.getTime(), 'same-day return bills one inclusive day');
+assert.equal(returnBillingEnd(start, returned, 28, true).end.getTime(), returned.getTime(), 'carry-forward never restarts minimum');
+console.log('Existing return recalculation regression checks passed.');

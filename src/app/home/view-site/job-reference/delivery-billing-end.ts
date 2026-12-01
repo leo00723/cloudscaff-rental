@@ -13,3 +13,11 @@ export const deliveryBillingEnd = (
   }
   return billingDate && billingDate > end ? new Date(billingDate.getTime()) : end;
 };
+
+export const returnBillingEnd = (
+  start: Date, actualReturn: Date, minHire: unknown, exempt = false,
+): { end: Date; minHireApplied: boolean } => {
+  const minimumEnd = deliveryBillingEnd(start, minHire, undefined, exempt);
+  const minHireApplied = !exempt && minimumEnd > actualReturn;
+  return { end: minHireApplied ? minimumEnd : new Date(actualReturn.getTime()), minHireApplied };
+};

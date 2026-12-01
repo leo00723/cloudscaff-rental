@@ -22,6 +22,8 @@ export interface TransactionItem {
   returnId?: string;
   returnCode?: string;
   returnDate?: any;
+  actualReturnDate?: any;
+  minimumHireExempt?: boolean;
   invoiceStart?: any;
   invoiceEnd?: any;
   hireRate?: number;

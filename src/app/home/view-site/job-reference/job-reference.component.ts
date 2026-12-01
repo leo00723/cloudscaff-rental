@@ -14,7 +14,7 @@ import {
 } from '@angular/forms';
 import { ModalController } from '@ionic/angular';
 import { Store } from '@ngxs/store';
-import { take } from 'rxjs';
+import { firstValueFrom, take } from 'rxjs';
 import { DateDiffPipe } from 'src/app/components/dateDiff.pipe';
 import { DatepickerComponent } from 'src/app/components/datepicker/datepicker.component';
 import { Company } from 'src/app/models/company.model';
@@ -29,7 +29,7 @@ import { PdfService } from 'src/app/services/pdf.service';
 import { CompanyState } from 'src/app/shared/company/company.state';
 import { UserState } from 'src/app/shared/user/user.state';
 import { JobReferenceFormComponent } from '../job-reference-form/job-reference-form.component';
-import { deliveryBillingEnd } from './delivery-billing-end';
+import { deliveryBillingEnd, returnBillingEnd } from './delivery-billing-end';
 
 @Component({
   selector: 'app-job-reference',
@@ -448,6 +448,15 @@ export class JobReferenceComponent implements OnInit {
         item.invoiceEnd = Timestamp.fromDate(end);
       }
 
+      if (item.transactionType === 'Return' && item.actualReturnDate) {
+        const actualReturn = item.actualReturnDate.toDate();
+        const period = returnBillingEnd(start, actualReturn, this.jr.minHire, item.minimumHireExempt);
+        end = period.end;
+        item.invoiceEnd = Timestamp.fromDate(end);
+        item.minHireApplied = period.minHireApplied;
+        item.billingMode = period.minHireApplied ? 'advance' : 'prorate';
+      }
+
       item.days = +this.dateDiff.transform(start, end ?? start);
       item.months = +(item.days / 30).toFixed(2);
       item.total = +(+item.invoiceQty * +item.hireRate * item.days).toFixed(2);
@@ -553,11 +562,47 @@ export class JobReferenceComponent implements OnInit {
         orderBy('invoiceStart', 'asc'),
       ])
       .pipe(take(1))
-      .subscribe((data) => {
+      .subscribe(async (data) => {
         if (data) {
-          this.transactions = data;
-          this.calcTotal();
+          try {
+            await this.loadReturnDates(data);
+            this.transactions = data;
+            await this.calcTotal();
+          } catch (error) {
+            console.error(error);
+            this.notificationSvc.toast('Unable to load actual return dates. Please reopen the job reference and try again.', 'danger');
+          }
         }
       });
+  }
+
+  private async loadReturnDates(items: TransactionItem[]) {
+    const documents = new Map<string, Promise<any>>();
+    const read = (collection: string, id: string) => {
+      const path = `company/${this.company.id}/${collection}`;
+      const key = `${path}/${id}`;
+      if (!documents.has(key)) {
+        documents.set(key, firstValueFrom(this.editSvc.getDocById(path, id)));
+      }
+      return documents.get(key);
+    };
+    await Promise.all(items.filter(item => item.transactionType === 'Return' && !item.isDamageCharge && !item.isConsumable).map(async item => {
+      if (!item.actualReturnDate) {
+        if (!item.returnId) {
+          throw new Error(`Return source missing: ${item.id}`);
+        }
+        const source = await read('returns', item.returnId) || await read('jobReferenceTransfers', item.returnId);
+        const raw = source?.returnDate || source?.transferDate;
+        const date = raw?.toDate ? raw.toDate() : this.parseDdMmYyyyDate(raw);
+        if (!date || !Number.isFinite(date.getTime())) {
+          throw new Error(`Actual return date missing: ${item.returnId}`);
+        }
+        item.actualReturnDate = Timestamp.fromDate(date);
+      }
+      if (item.minimumHireExempt === undefined) {
+        const delivery = item.deliveryLogId ? await read('transactionLog', item.deliveryLogId) : null;
+        item.minimumHireExempt = !!delivery?.isBillingCarryForward || delivery?.billingMode === 'prorate' || !item.deliveryLogId;
+      }
+    }));
   }
 }
