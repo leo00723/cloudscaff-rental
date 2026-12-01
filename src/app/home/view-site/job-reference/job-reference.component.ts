@@ -29,6 +29,7 @@ import { PdfService } from 'src/app/services/pdf.service';
 import { CompanyState } from 'src/app/shared/company/company.state';
 import { UserState } from 'src/app/shared/user/user.state';
 import { JobReferenceFormComponent } from '../job-reference-form/job-reference-form.component';
+import { deliveryBillingEnd } from './delivery-billing-end';
 
 @Component({
   selector: 'app-job-reference',
@@ -352,7 +353,9 @@ export class JobReferenceComponent implements OnInit {
       id: 'jobReferenceForm',
       cssClass: 'fullscreen',
     });
-    return await modal.present();
+    await modal.present();
+    await modal.onDidDismiss();
+    await this.calcTotal();
   }
 
   async downloadDraft(isBasic?: boolean) {
@@ -435,15 +438,14 @@ export class JobReferenceComponent implements OnInit {
 
       const canUseBillingDateAsEnd = item.transactionType === 'Delivery';
 
-      // If Firestore cleared invoiceEnd after an invoice, fall back to billing date.
-      if (!end && billingDate && canUseBillingDateAsEnd) {
-        end = billingDate;
-        item.invoiceEnd = Timestamp.fromDate(billingDate);
-      }
-
-      if (billingDate && end && end < billingDate && canUseBillingDateAsEnd) {
-        end = billingDate;
-        item.invoiceEnd = Timestamp.fromDate(billingDate);
+      if (canUseBillingDateAsEnd) {
+        end = deliveryBillingEnd(
+          start,
+          this.jr.minHire,
+          billingDate,
+          item.isBillingCarryForward || item.billingMode === 'prorate',
+        );
+        item.invoiceEnd = Timestamp.fromDate(end);
       }
 
       item.days = +this.dateDiff.transform(start, end ?? start);

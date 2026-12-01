@@ -3,6 +3,7 @@ import * as functions from 'firebase-functions';
 import * as admin from 'firebase-admin';
 import * as logger from 'firebase-functions/logger';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
+import { minimumHireEnd, returnHireEnd } from './minimum-hire';
 
 // Helper function to safely convert date values to Timestamps
 const toTimestamp = (date: any): Timestamp => {
@@ -43,6 +44,27 @@ const toTimestamp = (date: any): Timestamp => {
 
   // Fallback to now if parsing fails
   return Timestamp.now();
+};
+
+// Read the saved job-reference terms, never the customer payment period.
+const getMinimumHire = async (companyId: string, siteId: string, jobReference: string) => {
+  const references = await admin.firestore()
+    .collection(`company/${companyId}/jobReferences`)
+    .where('site.id', '==', siteId)
+    .where('jobReference', '==', jobReference)
+    .limit(1).get();
+  if (references.empty) {
+    throw new Error(`Job reference not found: ${jobReference}`);
+  }
+  return references.docs[0].data().minHire;
+};
+
+const returnMinimumHireEnd = (item: any, minHire: unknown): Timestamp | null => {
+  const end = returnHireEnd({
+    ...item,
+    invoiceStart: toTimestamp(item.invoiceStart).toDate(),
+  }, minHire);
+  return end ? Timestamp.fromDate(end) : null;
 };
 
 exports.syncTransactionTypeOnStockItemUpdate = functions.firestore
@@ -1804,7 +1826,7 @@ const deliveryTransaction = async (
 
       // the end date is the startDate plus the jrDoc.minHire days
       const endDate = new Date(startDate);
-      endDate.setUTCDate(endDate.getUTCDate() + (jrDoc.minHire - 1));
+      endDate.setTime(minimumHireEnd(startDate, jrDoc.minHire).getTime());
 
       // Create the items for the transaction log
       const items = delivery.items.map((item: any) => ({
@@ -1952,12 +1974,13 @@ const returnTransaction = async (
     ) {
       const returnDoc = change.after.data();
       const returnDate = toTimestamp(returnDoc.returnDate);
+      const minHire = await getMinimumHire(
+        context.params.companyId, returnDoc.site.id, returnDoc.jobReference,
+      );
 
       // Create the items for the transaction log (regular items)
       const regularItems = returnDoc.items.map((item: any) => {
-        const originalInvoiceEnd = item.invoiceEnd
-          ? toTimestamp(item.invoiceEnd)
-          : null;
+        const originalInvoiceEnd = returnMinimumHireEnd(item, minHire);
         const minHireApplied =
           !!originalInvoiceEnd &&
           originalInvoiceEnd.toMillis() > returnDate.toMillis();
@@ -2839,11 +2862,12 @@ const transferDeliveryTransaction = async (transfer: any) => {
 const transferReturnTransaction = async (transfer: any) => {
   try {
     const transferDate = toTimestamp(transfer.transferDate);
+    const minHire = await getMinimumHire(
+      transfer.company.id, transfer.fromSite.id, transfer.fromJobReference,
+    );
     // Create the items for the transaction log
     const items = transfer.items.map((item: any) => {
-      const originalInvoiceEnd = item.invoiceEnd
-        ? toTimestamp(item.invoiceEnd)
-        : null;
+      const originalInvoiceEnd = returnMinimumHireEnd(item, minHire);
       const minHireApplied =
         !!originalInvoiceEnd &&
         originalInvoiceEnd.toMillis() > transferDate.toMillis();

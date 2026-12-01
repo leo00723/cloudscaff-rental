@@ -37,4 +37,5 @@ export interface TransactionItem {
   sellingCost?: number;
   billingMode?: 'advance' | 'prorate';
   minHireApplied?: boolean;
+  isBillingCarryForward?: boolean;
 }
